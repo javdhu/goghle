@@ -89,7 +89,7 @@ impl Icon {
             Self::StarFilled => "Unstar",
             Self::Eye => "Show photo",
             Self::EyeOff => "Hide photo",
-            Self::FolderPlus => "Add folder",
+            Self::FolderPlus => "Add folders",
             Self::FolderOpen => "Reveal in Finder",
             Self::Folder => "Folder",
             Self::Images => "Library",

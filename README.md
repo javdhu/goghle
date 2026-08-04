@@ -14,7 +14,8 @@ Rust 1.95 or newer is required.
 cargo run --release
 ```
 
-On first launch, choose **Add Folder** and select a folder containing photos.
+On first launch, choose **Add Folders** and select one or more folders containing
+photos (use multi-select in the system dialog).
 For development verification:
 
 ```sh

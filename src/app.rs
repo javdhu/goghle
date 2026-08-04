@@ -149,8 +149,11 @@ enum Screen {
 pub enum Message {
     // Library sources.
     ChooseLibraryFolder,
-    FolderChosen(Option<PathBuf>),
-    RootAdded(Result<WatchedRoot, String>),
+    FoldersChosen(Option<Vec<PathBuf>>),
+    RootsAdded {
+        added: Vec<WatchedRoot>,
+        errors: Vec<String>,
+    },
     RequestRemoveLibraryRoot(PathBuf),
     RemoveLibraryRoot(PathBuf),
     RootRemoved(Result<PathBuf, String>),
@@ -535,53 +538,97 @@ impl App {
                 return Task::perform(
                     async {
                         rfd::AsyncFileDialog::new()
-                            .set_title("Add a photo folder")
-                            .pick_folder()
+                            .set_title("Add photo folders")
+                            .pick_folders()
                             .await
-                            .map(|folder| folder.path().to_owned())
+                            .map(|folders| {
+                                folders
+                                    .into_iter()
+                                    .map(|folder| folder.path().to_owned())
+                                    .collect::<Vec<_>>()
+                            })
                     },
-                    Message::FolderChosen,
+                    Message::FoldersChosen,
                 );
             }
-            Message::FolderChosen(Some(path)) => {
+            Message::FoldersChosen(Some(paths)) if !paths.is_empty() => {
                 let catalog = self.catalog.clone();
                 return Task::perform(
                     async move {
-                        match catalog.execute(CatalogCommand::AddRoot(path)) {
-                            Ok(CatalogEvent::RootAdded(root)) => Ok(root),
-                            Ok(_) => Err("catalog returned an unexpected response".to_owned()),
-                            Err(error) => Err(error.to_string()),
+                        let mut added = Vec::new();
+                        let mut errors = Vec::new();
+                        for path in paths {
+                            match catalog.execute(CatalogCommand::AddRoot(path.clone())) {
+                                Ok(CatalogEvent::RootAdded(root)) => added.push(root),
+                                Ok(_) => errors.push(format!(
+                                    "{}: catalog returned an unexpected response",
+                                    path.display()
+                                )),
+                                Err(error) => {
+                                    errors.push(format!("{}: {error}", path.display()));
+                                }
+                            }
                         }
+                        (added, errors)
                     },
-                    Message::RootAdded,
+                    |(added, errors)| Message::RootsAdded { added, errors },
                 );
             }
-            Message::FolderChosen(None) => {}
-            Message::RootAdded(Ok(root)) => {
-                if !self
-                    .snapshot
-                    .roots
-                    .iter()
-                    .any(|existing| existing.id == root.id)
-                {
-                    self.snapshot.roots.push(root.clone());
+            Message::FoldersChosen(None) | Message::FoldersChosen(Some(_)) => {}
+            Message::RootsAdded { added, errors } => {
+                let mut watch_errors = Vec::new();
+                for root in &added {
+                    if !self
+                        .snapshot
+                        .roots
+                        .iter()
+                        .any(|existing| existing.id == root.id)
+                    {
+                        self.snapshot.roots.push(root.clone());
+                    }
+                    if let Err(error) = self.scanner.watch(root.path.clone()) {
+                        watch_errors
+                            .push(format!("Could not watch {}: {error}", root.path.display()));
+                    }
                 }
                 self.sync_root_settings();
-                if let Err(error) = self.scanner.watch(root.path.clone()) {
-                    self.scan_status = format!("Could not watch folder: {error}");
+
+                let mut all_errors = errors;
+                all_errors.extend(watch_errors);
+
+                if added.is_empty() {
+                    let detail = if all_errors.is_empty() {
+                        "No folders were added".to_owned()
+                    } else {
+                        format!("Could not add folders: {}", all_errors.join("; "))
+                    };
+                    self.scan_status = detail;
                     self.scan_active = false;
                     self.scan_error = true;
-                } else {
-                    self.scan_status = format!("Scanning {}", root.path.display());
+                    for error in &all_errors {
+                        error!(%error, "could not add catalog root");
+                    }
+                } else if all_errors.is_empty() {
+                    self.scan_status = if added.len() == 1 {
+                        format!("Scanning {}", added[0].path.display())
+                    } else {
+                        format!("Scanning {} folders", added.len())
+                    };
                     self.scan_active = true;
                     self.scan_error = false;
+                } else {
+                    self.scan_status = format!(
+                        "Added {} folder{}; {}",
+                        added.len(),
+                        if added.len() == 1 { "" } else { "s" },
+                        all_errors.join("; ")
+                    );
+                    self.scan_active = true;
+                    self.scan_error = true;
+                    for error in &all_errors {
+                        error!(%error, "partial failure adding catalog roots");
+                    }
                 }
-            }
-            Message::RootAdded(Err(error)) => {
-                self.scan_status = format!("Could not add folder: {error}");
-                self.scan_active = false;
-                self.scan_error = true;
-                error!(%error, "could not add catalog root");
             }
             Message::RequestRemoveLibraryRoot(path) => {
                 self.confirmation = Some(Confirmation::RemoveRoot(path));
@@ -898,7 +945,7 @@ impl App {
                     }
                 }
                 self.scan_status = if self.snapshot.roots.is_empty() {
-                    "Add a folder to begin".to_owned()
+                    "Add folders to begin".to_owned()
                 } else if self.display_order.is_empty() {
                     "Reconciling library folders…".to_owned()
                 } else {

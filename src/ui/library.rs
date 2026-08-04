@@ -762,7 +762,11 @@ fn empty_state<'a>(props: &LibraryProps<'a>) -> Element<'a, Message> {
             false,
         )
     } else if props.roots.is_empty() {
-        ("Goghle", "Add a folder. Photos stay where they live.", true)
+        (
+            "Goghle",
+            "Add folders. Photos stay where they live.",
+            true,
+        )
     } else {
         ("Indexing", "Photos will appear as they’re found.", false)
     };
@@ -817,7 +821,7 @@ fn empty_state<'a>(props: &LibraryProps<'a>) -> Element<'a, Message> {
             button(
                 row![
                     icons::glyph(Icon::FolderPlus, icons::SIZE_MD, style::ON_ACCENT),
-                    text("Add Folder")
+                    text("Add Folders")
                         .size(style::TYPE_BODY)
                         .color(style::ON_ACCENT),
                 ]
